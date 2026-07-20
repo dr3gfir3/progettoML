@@ -1,0 +1,30 @@
+# Byte-compiled / optimized / cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Trained models and checkpoints (each .pth is >200MB, over GitHub's 100MB limit)
+checkpoints/
+*.pth
+*.pt
+*.ckpt
+
+# Generated training dataset (3.6GB of .npz samples)
+dataset/
+*.npz
+
+# Training logs
+train_log.csv
+train_log_v2_physics.csv
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.swp
