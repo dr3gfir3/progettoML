@@ -1,38 +1,69 @@
 # GAN Pathogen Simulator
 
-An interactive simulator that predicts how an airborne pathogen (e.g. SARS-CoV-2, measles,
-cold) spreads through a building over time.
+> Predict how an airborne pathogen spreads through a building over time — by learning
+> the physics with a conditional GAN instead of running an expensive fluid simulation.
 
-The system couples a **Lattice-Boltzmann fluid solver** (for HVAC-driven airflow) with an
-**advection–diffusion model** (for pathogen transport) and a **conditional GAN** that learns
-to predict concentration fields directly from a floor-plan, HVAC inlets/outlets, source
-locations, and pathogen diffusion/decay parameters — skipping the expensive physics
-simulation at inference time. A **Gradio** web UI lets you place sources, inlets and outlets
-on a floor-plan and watch the predicted vs. ground-truth concentration evolve.
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org)
+[![License](https://img.shields.io/badge/license-No%20License-red)](#license)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.x-ee4c2c?logo=pytorch&logoColor=white)](https://pytorch.org)
+[![Taichi](https://img.shields.io/badge/Taichi-1.7-00b4d8)](https://www.taichi-lang.org)
+[![Gradio](https://img.shields.io/badge/Gradio-4.0-ff7e14)](https://www.gradio.app)
 
 ![evolution](evolution.gif)
 
-## How it works
+## Contents
 
-```
- floor-plan (layout_mask)  +  HVAC inlets/outlets  +  sources  +  (diff, decay)
-        │
-        ▼
- ┌───────────────────────────  Training data generation  ───────────────────────────┐
- │  SimulationEngine (Taichi LBM)  ──▶  velocity field                              │
- │  advect_diffuse()                ──▶  concentration snapshots @ 15/30/.../120 min │
- └───────────────────────────────────────────────────────────────────────────────────┘
-        │  (input: mask, vx, vy, source_map, diff, decay)  →  (target: 6 conc maps)
-        ▼
- ┌────────────────────────────  cGAN (Pix2Pix-style)  ─────────────────────────────┐
- │  Generator: U-Net (6→6 channels)                                                 │
- │  Discriminator: PatchGAN                                                        │
- │  Loss: GAN + λ·L1 + λ·gradient (physics-aware)                                   │
- └───────────────────────────────────────────────────────────────────────────────────┘
-        │
-        ▼
-   app.py (Gradio)  ──  interactive "GAN Prediction" vs "Ground Truth" comparison
-```
+- [Overview](#overview)
+- [Architecture](#architecture)
+- [Demo & Results](#demo--results)
+- [Repository layout](#repository-layout)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Model & training details](#model--training-details)
+- [License](#license)
+
+## Overview
+
+This project simulates the transport of an airborne pathogen (e.g. SARS-CoV-2, measles,
+common cold) inside a building given its floor-plan, HVAC inlets/outlets, source locations,
+and pathogen diffusion/decay parameters.
+
+It couples:
+
+1. a **Lattice-Boltzmann fluid solver** (Taichi, GPU/CPU) that computes the HVAC-driven
+   airflow (velocity field),
+2. an **advection–diffusion model** that transports and decays the pathogen concentration,
+3. a **conditional GAN** (Pix2Pix-style: U-Net generator + PatchGAN discriminator) that
+   learns to predict the concentration fields directly from the inputs — skipping the
+   expensive physics solver at inference time.
+
+A **Gradio** web UI lets you place sources, inlets and outlets on a floor-plan and compare
+the GAN prediction against the full-physics ground truth.
+
+## Architecture
+
+![architecture](assets/architecture.png)
+
+*Training pipeline:* floor-plans + HVAC/source parameters are turned into training samples
+by the LBM + advection–diffusion solver (velocity field and concentration snapshots at
+15/30/45/60/90/120 min). The cGAN is then trained to map the input condition (layout,
+velocity, source map, diffusion, decay) to the 6 concentration maps.
+
+At inference, only the **U-Net generator** is used — no fluid simulation required.
+
+## Demo & Results
+
+The animation below shows the predicted (GAN) vs. ground-truth (full physics) concentration
+evolution side by side.
+
+![evolution](evolution.gif)
+
+A static comparison on a held-out floor-plan (generated with the trained checkpoint):
+
+![results](assets/results_comparison.png)
+
+> The figures above are produced from a trained model. Without a checkpoint the app still
+> runs the **Ground Truth** solver; only the GAN panel needs `checkpoints/latest_G.pth`.
 
 ## Repository layout
 
@@ -45,6 +76,8 @@ on a floor-plan and watch the predicted vs. ground-truth concentration evolve.
 | `train.py` | cGAN training loop (saves checkpoints + a training log) |
 | `app.py` | Gradio UI (load layout, place sources/inlets/outlets, compare GAN vs GT) |
 | `layouts/` | Building floor-plan polygons (JSON) used by the app and generator |
+| `assets/` | Presentation figures (architecture diagram, results comparison) |
+| `tools/generate_assets.py` | Dev script that renders the figures in `assets/` |
 | `evolution.gif` | Demo of predicted vs. ground-truth evolution |
 | `requirements.txt` | Python dependencies |
 
@@ -95,14 +128,21 @@ In the UI you can:
 - **Run Ground Truth** — run the full physics solver
 - **Generate GIF** — export a side-by-side animation
 
-## Notes
+## Model & training details
 
-- The trained checkpoint is too large for GitHub. To use the GAN predictions, either train
-  the model yourself (`train.py`) or obtain a checkpoint and place it at
-  `checkpoints/latest_G.pth`.
-- The demo `evolution.gif` shows results from a trained model.
+- **Generator:** U-Net, 5 encoder / 5 decoder levels, 64→1024 channels, skip connections,
+  `in_channels=6`, `out_channels=6` (one channel per time step).
+- **Discriminator:** PatchGAN (InstanceNorm, 70×70 receptive field).
+- **Loss:** `L_GAN (MSE) + 100 · L1 + 20 · scaled_gradient_loss` (the gradient term
+  encourages physically smooth concentration fields).
+- **Optimizer:** Adam (`lr=2e-4`, `betas=(0.5, 0.999)`) for both G and D.
+- **Hyper-parameters:** batch size 4, 50 epochs.
+- **Checkpoints:** `checkpoints/latest_G.pth` after every epoch; full
+  `checkpoint_epoch_{k}.pth` every 5 epochs.
+
+The input tensor channels are: `[layout_mask, vx, vy, source_map, diffusivity, decay]`.
 
 ## License
 
-This project is provided without a license. All rights reserved by the author.
+This project is provided **without a license**. All rights reserved by the author.
 Contact the author for permission to use, modify, or redistribute.
